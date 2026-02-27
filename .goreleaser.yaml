@@ -1,0 +1,46 @@
+version: 2
+
+project_name: voidnote
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+    main: .
+
+archives:
+  - formats:
+      - tar.gz
+    name_template: "voidnote_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: quantum-encoding
+    name: voidnote-cli
+
+brews:
+  - name: voidnote
+    repository:
+      owner: quantum-encoding
+      name: homebrew-tap
+    homepage: "https://voidnote.net"
+    description: "CLI for VoidNote — zero-knowledge self-destructing notes and live encrypted streams"
+    license: "MIT"
+    install: bin.install "voidnote"
+    test: |
+      system "#{bin}/voidnote version"
