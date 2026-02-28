@@ -516,7 +516,7 @@ func cmdStreamCreate(args []string) {
 
 func cmdStreamWrite(args []string) {
 	fs := flag.NewFlagSet("stream write", flag.ExitOnError)
-	lineMode := fs.Bool("line", false, "Send each stdin line as a separate message")
+	lineMode := fs.Bool("line", false, "Send each stdin line as a separate message (auto-enabled when stdin is piped)")
 	fs.Parse(args)
 
 	if fs.NArg() == 0 {
@@ -528,15 +528,20 @@ func cmdStreamWrite(args []string) {
 	}
 	handle := voidnote.ResumeStream(token)
 
-	if *lineMode {
+	// Auto-enable line mode when stdin is piped (not a TTY)
+	stdinPiped := !term.IsTerminal(int(os.Stdin.Fd()))
+	if stdinPiped || *lineMode {
 		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1 MB max line
 		for scanner.Scan() {
 			text := scanner.Text()
 			if text == "" {
 				continue
 			}
 			must(handle.Write(text), "write failed")
-			fmt.Fprintln(os.Stderr, "# sent:", truncate(text, 60))
+			if !stdinPiped {
+				fmt.Fprintln(os.Stderr, "# sent:", truncate(text, 60))
+			}
 		}
 		must(scanner.Err(), "reading stdin")
 	} else {
@@ -553,11 +558,17 @@ func cmdStreamWrite(args []string) {
 
 func cmdStreamWatch(args []string) {
 	fs := flag.NewFlagSet("stream watch", flag.ExitOnError)
+	raw     := fs.Bool("raw", false, "Output pure plaintext to stdout — one line per message, pipeable")
 	jsonOut := fs.Bool("json", false, "Wrap each message in a JSON envelope")
 	fs.Parse(args)
 
 	if fs.NArg() == 0 {
 		die("usage: voidnote stream watch <url>")
+	}
+
+	// --raw auto-enables when stdout is piped (not a TTY)
+	if !term.IsTerminal(int(os.Stdout.Fd())) {
+		*raw = true
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -568,13 +579,16 @@ func cmdStreamWatch(args []string) {
 
 	for event := range events {
 		if event.Err != nil {
-			fmt.Fprintf(os.Stderr, "# error: %v\n", event.Err)
+			if !*raw {
+				fmt.Fprintf(os.Stderr, "# error: %v\n", event.Err)
+			}
 			continue
 		}
-		if *jsonOut {
+		switch {
+		case *jsonOut:
 			b, _ := json.Marshal(map[string]string{"message": event.Content})
 			fmt.Println(string(b))
-		} else {
+		default:
 			fmt.Println(event.Content)
 		}
 	}
@@ -818,7 +832,27 @@ FLAGS (create)
 
 FLAGS (write)
   --line             Send each stdin line as a separate message
-                     Default: send all stdin as a single message
+                     Auto-enabled when stdin is piped
+
+FLAGS (watch)
+  --raw              Pure plaintext to stdout, one line per message (pipeable)
+                     Auto-enabled when stdout is piped
+  --json             Wrap each message in a JSON envelope
+
+PIPE EXAMPLES
+  # Encrypted tail from a remote server
+  journalctl -f | voidnote stream write $CHANNEL
+
+  # Receive to a log file
+  voidnote stream watch $CHANNEL --raw >> /var/log/remote.log
+
+  # Live filtered view
+  voidnote stream watch $CHANNEL | grep ERROR
+
+  # Encrypted netcat — two terminals, one URL
+  echo "hello" | voidnote stream write $CHANNEL
+  voidnote stream watch $CHANNEL --raw
 
 `)
+
 }
